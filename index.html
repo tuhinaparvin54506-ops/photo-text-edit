@@ -212,8 +212,13 @@
     let currentPdfPage = 1;
     let totalPdfPages = 0;
     let scanToken = 0;
+    let scanSafetyTimer = null;
 
     function stopScanOverlay() {
+      if (scanSafetyTimer) {
+        clearTimeout(scanSafetyTimer);
+        scanSafetyTimer = null;
+      }
       scanOverlay.style.display = 'none';
     }
 
@@ -277,18 +282,25 @@
     });
 
     async function loadPdfFile(file) {
-      if (!window.pdfjsLib) {
-        stopScanOverlay();
-        statusText.textContent = 'PDF লোডার নেই';
-        return;
-      }
       scanToken++;
+      stopScanOverlay();
       homeScreen.style.display = 'none';
       editorScreen.style.display = 'flex';
       statusText.textContent = 'PDF লোড হচ্ছে...';
+
+      if (!window.pdfjsLib) {
+        statusText.textContent = 'PDF লোডার নেই';
+        return;
+      }
+
       try {
         const arrayBuffer = await file.arrayBuffer();
-        pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const loadingTask = pdfjsLib.getDocument({
+          data: arrayBuffer,
+          disableAutoFetch: true,
+          disableStream: true
+        });
+        pdfDoc = await loadingTask.promise;
         totalPdfPages = pdfDoc.numPages;
         currentPdfPage = 1;
         pdfPageBar.style.display = totalPdfPages > 1 ? 'flex' : 'none';
@@ -296,7 +308,7 @@
         await renderPdfPageToCanvas(currentPdfPage);
       } catch (err) {
         stopScanOverlay();
-        statusText.textContent = 'PDF খোলা যায়নি';
+        statusText.textContent = 'ট্যাপ করে লিখুন';
       }
     }
 
@@ -319,7 +331,7 @@
         const page = await pdfDoc.getPage(pageNum);
         const baseViewport = page.getViewport({ scale: 1.0 });
         const maxSide = Math.max(baseViewport.width, baseViewport.height);
-        const renderScale = maxSide > 1400 ? (1400 / maxSide) : 1.5;
+        const renderScale = maxSide > 950 ? (950 / maxSide) : 1.25;
         const viewportPdf = page.getViewport({ scale: renderScale });
 
         canvas.width = Math.max(1, Math.round(viewportPdf.width));
@@ -475,11 +487,26 @@
     }
 
     async function runAIScan(myToken = scanToken) {
+      stopScanOverlay();
       scanOverlay.style.display = 'block';
       statusText.textContent = 'স্ক্যান হচ্ছে...';
+
+      scanSafetyTimer = setTimeout(() => {
+        if (myToken === scanToken) {
+          stopScanOverlay();
+          renderWordBoxes();
+          statusText.textContent = 'ট্যাপ করে লিখুন';
+        }
+      }, 12000);
+
       try {
-        const result = await Tesseract.recognize(canvas, 'eng+ben', { logger: () => {} });
+        const ocrPromise = Tesseract.recognize(canvas, 'eng+ben', { logger: () => {} });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('OCR_TIMEOUT')), 11500)
+        );
+        const result = await Promise.race([ocrPromise, timeoutPromise]);
         if (myToken !== scanToken) return;
+
         const words = (result && result.data && result.data.words) ? result.data.words : [];
         detectedItems = words
           .filter(w => w.text && w.text.trim().length > 0 && w.confidence > 30)
