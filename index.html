@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>ফটো</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background-color: #ffffff; color: #000000;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
+      overflow: hidden;
+    }
+    #home-screen {
+      width: 100%; height: 100%; background-color: #ffffff; color: #000000;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; text-align: center;
+    }
+    .app-title { font-size: 36px; font-weight: 700; color: #000000; margin: 0 0 24px 0; }
+    #select-btn {
+      background-color: #ffffff; color: #000000; border: 2px solid #000000;
+      border-radius: 14px; padding: 15px 30px; font-size: 18px; font-weight: 600; cursor: pointer;
+    }
+    #file-input { display: none; }
+    #editor-screen {
+      display: none; width: 100%; height: 100%; background-color: #ffffff; color: #000000;
+      flex-direction: column;
+    }
+    #top-bar {
+      height: 54px; min-height: 54px; width: 100%; background-color: #ffffff;
+      border-bottom: 1px solid #e5e5e5; display: flex; align-items: center;
+      justify-content: space-between; padding: 0 10px; z-index: 30;
+    }
+    .bar-group { display: flex; align-items: center; gap: 6px; }
+    .bar-btn {
+      background-color: #ffffff; color: #000000; border: 1.5px solid #000000;
+      border-radius: 10px; padding: 6px 11px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .bar-btn.primary { background-color: #000000; color: #ffffff; }
+    #status-text { font-size: 13px; font-weight: 600; color: #000000; }
+    #viewport {
+      flex: 1; width: 100%; position: relative; overflow: hidden;
+      background-color: #ffffff; touch-action: none; display: flex;
+      align-items: center; justify-content: center;
+    }
+    #stage { position: relative; transform-origin: 0 0; will-change: transform; user-select: none; }
+    #main-canvas { display: block; max-width: none; }
+    #scan-overlay {
+      position: absolute; inset: 0; pointer-events: none; display: none; overflow: hidden; z-index: 15;
+    }
+    #scan-beam {
+      position: absolute; left: 0; width: 100%; height: 52px;
+      background: linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(255,255,255,0.88) 50%, rgba(255,255,255,0) 100%);
+      border-top: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
+      box-shadow: 0 0 18px 6px rgba(255,255,255,0.95);
+      animation: scanUpDown 1.7s ease-in-out infinite alternate;
+    }
+    @keyframes scanUpDown { 0% { top: 0%; } 100% { top: calc(100% - 52px); } }
+    #text-layer { position: absolute; inset: 0; z-index: 10; }
+    .word-box { position: absolute; cursor: text; border-radius: 2px; }
+    .inline-input {
+      position: absolute; margin: 0; padding: 0 2px; border: 1.5px dashed #000000;
+      outline: none; border-radius: 2px; z-index: 25; line-height: 1.1;
+      font-family: Arial, Helvetica, sans-serif; white-space: pre; overflow: visible;
+    }
+    #inline-actions {
+      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+      background-color: #ffffff; color: #000000; border: 1.5px solid #000000;
+      border-radius: 999px; padding: 6px 12px; display: none; align-items: center; gap: 10px; z-index: 40;
+    }
+    .pill-btn {
+      background: #ffffff; color: #000000; border: 1px solid #000000;
+      border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .pill-btn.done { background: #000000; color: #ffffff; }
+  </style>
+</head>
+<body>
+  <div id="home-screen">
+    <h1 class="app-title">ফটো</h1>
+    <button id="select-btn" type="button">ফটো সিলেক্ট করুন</button>
+    <input id="file-input" type="file" accept="image/*" />
+  </div>
+
+  <div id="editor-screen">
+    <div id="top-bar">
+      <div class="bar-group">
+        <button id="new-photo-btn" class="bar-btn" type="button">নতুন ফটো</button>
+        <button id="reset-zoom-btn" class="bar-btn" type="button">১০০%</button>
+      </div>
+      <span id="status-text">প্রস্তুত</span>
+      <div class="bar-group">
+        <button id="save-btn" class="bar-btn primary" type="button">সেভ</button>
+      </div>
+    </div>
+    <div id="viewport">
+      <div id="stage">
+        <canvas id="main-canvas"></canvas>
+        <div id="text-layer"></div>
+        <div id="scan-overlay"><div id="scan-beam"></div></div>
+      </div>
+    </div>
+    <div id="inline-actions">
+      <button id="remove-word-btn" class="pill-btn" type="button">রিমুভ</button>
+      <button id="apply-word-btn" class="pill-btn done" type="button">ঠিক আছে</button>
+    </div>
+  </div>
+
+  <script>
+    const homeScreen = document.getElementById('home-screen');
+    const editorScreen = document.getElementById('editor-screen');
+    const selectBtn = document.getElementById('select-btn');
+    const fileInput = document.getElementById('file-input');
+    const newPhotoBtn = document.getElementById('new-photo-btn');
+    const resetZoomBtn = document.getElementById('reset-zoom-btn');
+    const saveBtn = document.getElementById('save-btn');
+    const statusText = document.getElementById('status-text');
+    const viewport = document.getElementById('viewport');
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('main-canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const textLayer = document.getElementById('text-layer');
+    const scanOverlay = document.getElementById('scan-overlay');
+    const inlineActions = document.getElementById('inline-actions');
+    const removeWordBtn = document.getElementById('remove-word-btn');
+    const applyWordBtn = document.getElementById('apply-word-btn');
+
+    let detectedItems = [];
+    let activeEdit = null;
+    let scale = 1, minScale = 0.2, maxScale = 6, translateX = 0, translateY = 0;
+
+    selectBtn.addEventListener('click', () => { fileInput.value = ''; fileInput.click(); });
+    newPhotoBtn.addEventListener('click', () => { commitActiveEdit(); fileInput.value = ''; fileInput.click(); });
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => setupCanvasAndScan(img);
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function setupCanvasAndScan(img) {
+      homeScreen.style.display = 'none';
+      editorScreen.style.display = 'flex';
+      textLayer.innerHTML = '';
+      detectedItems = [];
+      activeEdit = null;
+      inlineActions.style.display = 'none';
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      stage.style.width = img.naturalWidth + 'px';
+      stage.style.height = img.naturalHeight + 'px';
+      ctx.drawImage(img, 0, 0);
+      fitImageToViewport();
+      runAIScan();
+    }
+
+    function fitImageToViewport() {
+      const vw = viewport.clientWidth, vh = viewport.clientHeight;
+      if (!canvas.width || !canvas.height) return;
+      const fit = Math.min(vw / canvas.width, vh / canvas.height) * 0.96;
+      scale = fit;
+      minScale = fit * 0.6;
+      maxScale = Math.max(5, fit * 8);
+      translateX = (vw - canvas.width * scale) / 2;
+      translateY = (vh - canvas.height * scale) / 2;
+      applyTransform();
+    }
+
+    function applyTransform() {
+      stage.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
+    }
+
+    resetZoomBtn.addEventListener('click', () => fitImageToViewport());
+
+    function sampleColors(bbox) {
+      const x0 = Math.max(0, Math.floor(bbox.x0));
+      const y0 = Math.max(0, Math.floor(bbox.y0));
+      const x1 = Math.min(canvas.width - 1, Math.ceil(bbox.x1));
+      const y1 = Math.min(canvas.height - 1, Math.ceil(bbox.y1));
+      const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+      const pad = 3;
+      const sx0 = Math.max(0, x0 - pad), sy0 = Math.max(0, y0 - pad);
+      const sx1 = Math.min(canvas.width - 1, x1 + pad), sy1 = Math.min(canvas.height - 1, y1 + pad);
+      const borderPixels = [];
+      for (let x = sx0; x <= sx1; x += 2) {
+        borderPixels.push(ctx.getImageData(x, sy0, 1, 1).data);
+        borderPixels.push(ctx.getImageData(x, sy1, 1, 1).data);
+      }
+      for (let y = sy0; y <= sy1; y += 2) {
+        borderPixels.push(ctx.getImageData(sx0, y, 1, 1).data);
+        borderPixels.push(ctx.getImageData(sx1, y, 1, 1).data);
+      }
+      let rSum = 0, gSum = 0, bSum = 0;
+      borderPixels.forEach(p => { rSum += p[0]; gSum += p[1]; bSum += p[2]; });
+      const count = Math.max(1, borderPixels.length);
+      const bgR = Math.round(rSum / count), bgG = Math.round(gSum / count), bgB = Math.round(bSum / count);
+      const inner = ctx.getImageData(x0, y0, w, h).data;
+      let maxDiff = -1, fgR = 0, fgG = 0, fgB = 0;
+      for (let i = 0; i < inner.length; i += 16) {
+        const diff = Math.abs(inner[i] - bgR) + Math.abs(inner[i + 1] - bgG) + Math.abs(inner[i + 2] - bgB);
+        if (diff > maxDiff) { maxDiff = diff; fgR = inner[i]; fgG = inner[i + 1]; fgB = inner[i + 2]; }
+      }
+      return { bg: `rgb(${bgR}, ${bgG}, ${bgB})`, fg: `rgb(${fgR}, ${fgG}, ${fgB})` };
+    }
+
+    async function runAIScan() {
+      scanOverlay.style.display = 'block';
+      statusText.textContent = 'স্ক্যান হচ্ছে...';
+      try {
+        const result = await Tesseract.recognize(canvas, 'eng+ben', { logger: () => {} });
+        const words = (result && result.data && result.data.words) ? result.data.words : [];
+        detectedItems = words
+          .filter(w => w.text && w.text.trim().length > 0 && w.confidence > 35)
+          .map((w, idx) => {
+            const colors = sampleColors(w.bbox);
+            return { id: idx, text: w.text, bbox: { ...w.bbox }, bgColor: colors.bg, fgColor: colors.fg };
+          });
+        renderWordBoxes();
+        scanOverlay.style.display = 'none';
+        statusText.textContent = 'লেখায় ট্যাপ করুন';
+      } catch (err) {
+        scanOverlay.style.display = 'none';
+        statusText.textContent = 'ট্যাপ করে লিখুন';
+      }
+    }
+
+    function renderWordBoxes() {
+      textLayer.innerHTML = '';
+      detectedItems.forEach((item) => {
+        const box = document.createElement('div');
+        box.className = 'word-box';
+        box.style.left = item.bbox.x0 + 'px';
+        box.style.top = item.bbox.y0 + 'px';
+        box.style.width = Math.max(12, item.bbox.x1 - item.bbox.x0) + 'px';
+        box.style.height = Math.max(12, item.bbox.y1 - item.bbox.y0) + 'px';
+        box.addEventListener('click', (e) => { e.stopPropagation(); openInlineEditor(item); });
+        textLayer.appendChild(box);
+      });
+    }
+
+    function openInlineEditor(item) {
+      if (activeEdit && activeEdit.item.id === item.id) return;
+      commitActiveEdit();
+      const h = Math.max(14, item.bbox.y1 - item.bbox.y0);
+      const w = Math.max(24, item.bbox.x1 - item.bbox.x0);
+      const fontSize = Math.round(h * 0.85);
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'inline-input';
+      input.value = item.text;
+      input.style.left = (item.bbox.x0 - 2) + 'px';
+      input.style.top = (item.bbox.y0 - 2) + 'px';
+      input.style.minWidth = (w + 10) + 'px';
+      input.style.width = Math.max(w + 10, item.text.length * fontSize * 0.65) + 'px';
+      input.style.height = (h + 4) + 'px';
+      input.style.fontSize = fontSize + 'px';
+      input.style.fontWeight = '600';
+      input.style.backgroundColor = item.bgColor;
+      input.style.color = item.fgColor;
+      input.addEventListener('input', () => {
+        input.style.width = Math.max(w + 10, (input.value.length + 1) * fontSize * 0.62) + 'px';
+      });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commitActiveEdit(); } });
+      input.addEventListener('click', (e) => e.stopPropagation());
+      input.addEventListener('touchstart', (e) => e.stopPropagation());
+      stage.appendChild(input);
+      activeEdit = { item, input, fontSize };
+      inlineActions.style.display = 'flex';
+      setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 20);
+    }
+
+    function commitActiveEdit(forceRemove = false) {
+      if (!activeEdit) return;
+      const { item, input, fontSize } = activeEdit;
+      const newText = forceRemove ? '' : input.value;
+      const pad = 2;
+      const x = Math.max(0, item.bbox.x0 - pad), y = Math.max(0, item.bbox.y0 - pad);
+      const oldW = Math.max(item.bbox.x1 - item.bbox.x0, input.offsetWidth) + pad * 2;
+      const h = (item.bbox.y1 - item.bbox.y0) + pad * 2;
+      ctx.fillStyle = item.bgColor;
+      ctx.fillRect(x, y, oldW, h);
+      if (newText.trim() !== '') {
+        ctx.font = `600 ${fontSize}px Arial, Helvetica, sans-serif`;
+        ctx.fillStyle = item.fgColor;
+        ctx.textBaseline = 'middle';
+        const textWidth = ctx.measureText(newText).width;
+        if (textWidth > oldW) {
+          ctx.fillStyle = item.bgColor;
+          ctx.fillRect(x, y, textWidth + pad * 2, h);
+          ctx.fillStyle = item.fgColor;
+        }
+        ctx.fillText(newText, item.bbox.x0, item.bbox.y0 + (item.bbox.y1 - item.bbox.y0) / 2);
+        item.bbox.x1 = item.bbox.x0 + Math.max(20, textWidth);
+      }
+      item.text = newText;
+      input.remove();
+      activeEdit = null;
+      inlineActions.style.display = 'none';
+      renderWordBoxes();
+    }
+
+    removeWordBtn.addEventListener('click', (e) => { e.stopPropagation(); commitActiveEdit(true); });
+    applyWordBtn.addEventListener('click', (e) => { e.stopPropagation(); commitActiveEdit(false); });
+
+    stage.addEventListener('click', (e) => {
+      if (activeEdit) { commitActiveEdit(); return; }
+      const rect = stage.getBoundingClientRect();
+      const clickX = (e.clientX - rect.left) / scale;
+      const clickY = (e.clientY - rect.top) / scale;
+      const defaultH = Math.max(24, Math.round(canvas.height * 0.03));
+      const manualItem = {
+        id: Date.now(), text: '',
+        bbox: { x0: Math.max(0, clickX - 10), y0: Math.max(0, clickY - defaultH / 2), x1: Math.min(canvas.width, clickX + 90), y1: Math.min(canvas.height, clickY + defaultH / 2) },
+        bgColor: '#ffffff', fgColor: '#000000'
+      };
+      const colors = sampleColors(manualItem.bbox);
+      manualItem.bgColor = colors.bg;
+      manualItem.fgColor = colors.fg;
+      detectedItems.push(manualItem);
+      openInlineEditor(manualItem);
+    });
+
+    let isPanning = false, startPanX = 0, startPanY = 0, initialPinchDist = 0, initialScale = 1, pinchCenterX = 0, pinchCenterY = 0;
+    function getTouchDist(t1, t2) { return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY); }
+
+    viewport.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        isPanning = true;
+        startPanX = e.touches[0].clientX - translateX;
+        startPanY = e.touches[0].clientY - translateY;
+      } else if (e.touches.length === 2) {
+        isPanning = false;
+        initialPinchDist = getTouchDist(e.touches[0], e.touches[1]);
+        initialScale = scale;
+        const rect = viewport.getBoundingClientRect();
+        pinchCenterX = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left;
+        pinchCenterY = ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top;
+      }
+    }, { passive: true });
+
+    viewport.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 1 && isPanning) {
+        translateX = e.touches[0].clientX - startPanX;
+        translateY = e.touches[0].clientY - startPanY;
+        applyTransform();
+      } else if (e.touches.length === 2 && initialPinchDist > 0) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const nextScale = Math.min(maxScale, Math.max(minScale, initialScale * (dist / initialPinchDist)));
+        const ratio = nextScale / scale;
+        translateX = pinchCenterX - (pinchCenterX - translateX) * ratio;
+        translateY = pinchCenterY - (pinchCenterY - translateY) * ratio;
+        scale = nextScale;
+        applyTransform();
+      }
+    }, { passive: false });
+
+    viewport.addEventListener('touchend', () => { isPanning = false; initialPinchDist = 0; });
+
+    saveBtn.addEventListener('click', () => {
+      commitActiveEdit();
+      const link = document.createElement('a');
+      link.download = 'edited-photo-' + Date.now() + '.png';
+      link.href = canvas.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      statusText.textContent = 'সেভ হয়েছে';
+      setTimeout(() => { statusText.textContent = 'লেখায় ট্যাপ করুন'; }, 1500);
+    });
+  </script>
+</body>
+</html>
