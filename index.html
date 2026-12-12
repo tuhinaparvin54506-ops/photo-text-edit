@@ -2,14 +2,14 @@
 <html lang="bn">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#ffffff" />
-  <title>এমডি শাহজাহান</title>
+  <title>এমডি SAhAJAN</title>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
-      margin: 0; padding: 0; width: 100%; height: 100%;
+      margin: 0; padding: 0; width: 100%; height: 100dvh;
       background-color: #ffffff; color: #000000;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
       overflow: hidden;
@@ -27,17 +27,17 @@
     #file-input { display: none; }
     #editor-screen {
       display: none; width: 100%; height: 100%; background-color: #ffffff; color: #000000;
-      flex-direction: column;
+      flex-direction: column; position: relative;
     }
     #top-bar {
-      height: 54px; min-height: 54px; width: 100%; background-color: #ffffff;
+      height: 52px; min-height: 52px; width: 100%; background-color: #ffffff;
       border-bottom: 1px solid #e5e5e5; display: flex; align-items: center;
       justify-content: space-between; padding: 0 10px; z-index: 30;
     }
     .bar-group { display: flex; align-items: center; gap: 6px; }
     .bar-btn {
       background-color: #ffffff; color: #000000; border: 1.5px solid #000000;
-      border-radius: 10px; padding: 6px 11px; font-size: 13px; font-weight: 600; cursor: pointer;
+      border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .bar-btn.primary { background-color: #000000; color: #ffffff; }
     #status-text { font-size: 12px; font-weight: 600; color: #000000; white-space: nowrap; }
@@ -64,26 +64,26 @@
     #text-layer { position: absolute; inset: 0; z-index: 10; }
     .word-box { position: absolute; cursor: text; border-radius: 2px; }
     .inline-input {
-      position: absolute; margin: 0; padding: 0 3px; border: 1.5px dashed #000000;
+      position: absolute; margin: 0; padding: 0 3px; border: 1.5px solid #000000;
       outline: none; border-radius: 3px; z-index: 25; line-height: 1.15;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
       white-space: pre; overflow: visible;
     }
     #inline-actions {
-      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
       background-color: #ffffff; color: #000000; border: 1.5px solid #000000;
-      border-radius: 18px; padding: 8px 12px; display: none; flex-direction: column;
-      align-items: center; gap: 8px; z-index: 40; max-width: 96vw;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+      border-radius: 16px; padding: 6px 10px; display: none; flex-direction: column;
+      align-items: center; gap: 6px; z-index: 60; max-width: 96vw;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.16);
     }
-    .action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .action-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; }
     .pill-btn {
       background: #ffffff; color: #000000; border: 1px solid #000000;
-      border-radius: 999px; padding: 5px 11px; font-size: 13px; font-weight: 700; cursor: pointer;
+      border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
     }
     .pill-btn.done { background: #000000; color: #ffffff; }
-    #size-label { font-size: 12px; font-weight: 700; min-width: 44px; text-align: center; }
-    #font-slider { width: 110px; accent-color: #000000; cursor: pointer; }
+    #size-label { font-size: 12px; font-weight: 700; min-width: 40px; text-align: center; }
+    #font-slider { width: 96px; accent-color: #000000; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -152,8 +152,24 @@
     let activeEdit = null;
     let scale = 1, fitScale = 1, minScale = 1, maxScale = 6, translateX = 0, translateY = 0;
 
+    function updateFloatingPositionForKeyboard() {
+      if (!activeEdit) return;
+      if (window.visualViewport) {
+        const vv = window.visualViewport;
+        const bottomOffset = Math.max(8, (window.innerHeight - (vv.height + vv.offsetTop)) + 8);
+        inlineActions.style.bottom = bottomOffset + 'px';
+      } else {
+        inlineActions.style.bottom = '8px';
+      }
+    }
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', updateFloatingPositionForKeyboard);
+      window.visualViewport.addEventListener('scroll', updateFloatingPositionForKeyboard);
+    }
+
     selectBtn.addEventListener('click', () => { fileInput.value = ''; fileInput.click(); });
-    newPhotoBtn.addEventListener('click', () => { commitActiveEdit(); fileInput.value = ''; fileInput.click(); });
+    newPhotoBtn.addEventListener('click', () => { commitActiveEdit(false); fileInput.value = ''; fileInput.click(); });
 
     fileInput.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
@@ -188,7 +204,7 @@
 
     function clampPosition(nextScale, nextX, nextY) {
       const vw = viewport.clientWidth || window.innerWidth;
-      const vh = viewport.clientHeight || (window.innerHeight - 54);
+      const vh = viewport.clientHeight || (window.innerHeight - 52);
       const scaledW = canvas.width * nextScale;
       const scaledH = canvas.height * nextScale;
 
@@ -198,17 +214,13 @@
       if (scaledW <= vw) {
         x = (vw - scaledW) / 2;
       } else {
-        const minX = vw - scaledW;
-        const maxX = 0;
-        x = Math.min(maxX, Math.max(minX, x));
+        x = Math.min(0, Math.max(vw - scaledW, x));
       }
 
       if (scaledH <= vh) {
         y = (vh - scaledH) / 2;
       } else {
-        const minY = vh - scaledH;
-        const maxY = 0;
-        y = Math.min(maxY, Math.max(minY, y));
+        y = Math.min(0, Math.max(vh - scaledH, y));
       }
 
       return { x, y };
@@ -216,7 +228,7 @@
 
     function fitImageToViewport() {
       const vw = viewport.clientWidth || window.innerWidth;
-      const vh = viewport.clientHeight || (window.innerHeight - 54);
+      const vh = viewport.clientHeight || (window.innerHeight - 52);
       if (!canvas.width || !canvas.height || !vw || !vh) return;
       fitScale = Math.min(vw / canvas.width, vh / canvas.height) * 0.94;
       scale = fitScale;
@@ -233,12 +245,6 @@
       translateY = clamped.y;
       stage.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
     }
-
-    window.addEventListener('resize', () => {
-      if (editorScreen.style.display === 'flex' && canvas.width && canvas.height) {
-        fitImageToViewport();
-      }
-    });
 
     resetZoomBtn.addEventListener('click', () => fitImageToViewport());
 
@@ -336,6 +342,7 @@
             return {
               id: idx,
               text: w.text,
+              originalText: w.text,
               bbox: { ...w.bbox },
               fontSize: Math.max(12, Math.min(140, Math.round(h))),
               bgColor: colors.bg,
@@ -354,13 +361,17 @@
     function renderWordBoxes() {
       textLayer.innerHTML = '';
       detectedItems.forEach((item) => {
+        if (item.removed) return;
         const box = document.createElement('div');
         box.className = 'word-box';
         box.style.left = item.bbox.x0 + 'px';
         box.style.top = item.bbox.y0 + 'px';
         box.style.width = Math.max(14, item.bbox.x1 - item.bbox.x0) + 'px';
         box.style.height = Math.max(14, item.bbox.y1 - item.bbox.y0) + 'px';
-        box.addEventListener('click', (e) => { e.stopPropagation(); openInlineEditor(item); });
+        box.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openInlineEditor(item);
+        });
         textLayer.appendChild(box);
       });
     }
@@ -382,7 +393,8 @@
 
     function openInlineEditor(item) {
       if (activeEdit && activeEdit.item.id === item.id) return;
-      commitActiveEdit();
+      commitActiveEdit(false);
+
       const rawH = Math.max(14, item.bbox.y1 - item.bbox.y0);
       const w = Math.max(28, item.bbox.x1 - item.bbox.x0);
       const fontSize = item.fontSize || Math.max(12, Math.min(140, Math.round(rawH)));
@@ -403,9 +415,15 @@
       input.style.color = item.fgColor;
 
       input.addEventListener('input', () => {
+        if (!activeEdit) return;
         input.style.width = Math.max(w + 10, (input.value.length + 1) * activeEdit.fontSize * 0.62) + 'px';
       });
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commitActiveEdit(); } });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitActiveEdit(false);
+        }
+      });
       input.addEventListener('click', (e) => e.stopPropagation());
       input.addEventListener('touchstart', (e) => e.stopPropagation());
 
@@ -414,41 +432,56 @@
       fontSlider.value = fontSize;
       sizeLabel.textContent = fontSize + 'px';
       inlineActions.style.display = 'flex';
-      setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 20);
+      updateFloatingPositionForKeyboard();
+
+      setTimeout(() => {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      }, 30);
     }
 
     function commitActiveEdit(forceRemove = false) {
       if (!activeEdit) return;
       const { item, input, fontSize } = activeEdit;
-      const newText = forceRemove ? '' : input.value;
-      const pad = 3;
-      const x = Math.max(0, item.bbox.x0 - pad);
-      const y = Math.max(0, item.bbox.y0 - pad);
-      const oldW = Math.max(item.bbox.x1 - item.bbox.x0, input.offsetWidth) + pad * 2;
-      const h = Math.max(item.bbox.y1 - item.bbox.y0, fontSize * 1.2) + pad * 2;
+      const currentVal = input.value;
+      const changed = currentVal !== item.text || forceRemove;
 
-      ctx.fillStyle = item.bgColor;
-      ctx.fillRect(x, y, oldW, h);
+      if (changed) {
+        const newText = forceRemove ? '' : currentVal;
+        const pad = 2;
+        const x = Math.max(0, item.bbox.x0 - pad);
+        const y = Math.max(0, item.bbox.y0 - pad);
+        const oldW = Math.max(item.bbox.x1 - item.bbox.x0, input.offsetWidth) + pad * 2;
+        const h = Math.max(item.bbox.y1 - item.bbox.y0, fontSize * 1.15) + pad * 2;
 
-      if (newText.trim() !== '') {
-        ctx.font = `500 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif`;
-        ctx.fillStyle = item.fgColor;
-        ctx.textBaseline = 'middle';
-        const textWidth = ctx.measureText(newText).width;
-        if (textWidth > oldW) {
-          ctx.fillStyle = item.bgColor;
-          ctx.fillRect(x, y, textWidth + pad * 2, h);
+        ctx.fillStyle = item.bgColor;
+        ctx.fillRect(x, y, oldW, h);
+
+        if (newText.trim() !== '') {
+          ctx.font = `500 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif`;
           ctx.fillStyle = item.fgColor;
+          ctx.textBaseline = 'middle';
+          const textWidth = ctx.measureText(newText).width;
+          if (textWidth > oldW) {
+            ctx.fillStyle = item.bgColor;
+            ctx.fillRect(x, y, textWidth + pad * 2, h);
+            ctx.fillStyle = item.fgColor;
+          }
+          const centerY = item.bbox.y0 + Math.max(item.bbox.y1 - item.bbox.y0, fontSize) / 2;
+          ctx.fillText(newText, item.bbox.x0, centerY);
+          item.bbox.x1 = item.bbox.x0 + Math.max(20, textWidth);
+          item.removed = false;
+        } else {
+          item.removed = true;
         }
-        const centerY = item.bbox.y0 + Math.max(item.bbox.y1 - item.bbox.y0, fontSize) / 2;
-        ctx.fillText(newText, item.bbox.x0, centerY);
-        item.bbox.x1 = item.bbox.x0 + Math.max(20, textWidth);
+
+        item.text = newText;
       }
 
-      item.text = newText;
       input.remove();
       activeEdit = null;
       inlineActions.style.display = 'none';
+      inlineActions.style.bottom = '8px';
       renderWordBoxes();
     }
 
@@ -473,17 +506,28 @@
     inlineActions.addEventListener('click', (e) => e.stopPropagation());
     inlineActions.addEventListener('touchstart', (e) => e.stopPropagation());
 
-    removeWordBtn.addEventListener('click', (e) => { e.stopPropagation(); commitActiveEdit(true); });
-    applyWordBtn.addEventListener('click', (e) => { e.stopPropagation(); commitActiveEdit(false); });
+    removeWordBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      commitActiveEdit(true);
+    });
+
+    applyWordBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      commitActiveEdit(false);
+    });
 
     stage.addEventListener('click', (e) => {
-      if (activeEdit) { commitActiveEdit(); return; }
+      if (activeEdit) {
+        commitActiveEdit(false);
+        return;
+      }
       const rect = stage.getBoundingClientRect();
       const clickX = (e.clientX - rect.left) / scale;
       const clickY = (e.clientY - rect.top) / scale;
-      const defaultH = Math.max(24, Math.round(canvas.height * 0.035));
+      const defaultH = Math.max(22, Math.round(canvas.height * 0.03));
       const manualItem = {
-        id: Date.now(), text: '',
+        id: Date.now(),
+        text: '',
         bbox: {
           x0: Math.max(0, clickX - 10),
           y0: Math.max(0, clickY - defaultH / 2),
@@ -492,7 +536,8 @@
         },
         fontSize: defaultH,
         bgColor: '#ffffff',
-        fgColor: '#000000'
+        fgColor: '#000000',
+        removed: false
       };
       const colors = sampleColors(manualItem.bbox);
       manualItem.bgColor = colors.bg;
@@ -539,7 +584,7 @@
     viewport.addEventListener('touchend', () => { isPanning = false; initialPinchDist = 0; });
 
     saveBtn.addEventListener('click', () => {
-      commitActiveEdit();
+      commitActiveEdit(false);
       const link = document.createElement('a');
       link.download = 'edited-photo-' + Date.now() + '.png';
       link.href = canvas.toDataURL('image/png');
