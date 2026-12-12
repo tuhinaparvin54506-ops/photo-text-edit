@@ -40,13 +40,15 @@
       border-radius: 10px; padding: 6px 11px; font-size: 13px; font-weight: 600; cursor: pointer;
     }
     .bar-btn.primary { background-color: #000000; color: #ffffff; }
-    #status-text { font-size: 13px; font-weight: 600; color: #000000; }
+    #status-text { font-size: 12px; font-weight: 600; color: #000000; white-space: nowrap; }
     #viewport {
       flex: 1; width: 100%; position: relative; overflow: hidden;
-      background-color: #ffffff; touch-action: none; display: flex;
-      align-items: center; justify-content: center;
+      background-color: #ffffff; touch-action: none;
     }
-    #stage { position: relative; transform-origin: 0 0; will-change: transform; user-select: none; }
+    #stage {
+      position: absolute; left: 0; top: 0;
+      transform-origin: 0 0; will-change: transform; user-select: none;
+    }
     #main-canvas { display: block; max-width: none; }
     #scan-overlay {
       position: absolute; inset: 0; pointer-events: none; display: none; overflow: hidden; z-index: 15;
@@ -62,20 +64,26 @@
     #text-layer { position: absolute; inset: 0; z-index: 10; }
     .word-box { position: absolute; cursor: text; border-radius: 2px; }
     .inline-input {
-      position: absolute; margin: 0; padding: 0 2px; border: 1.5px dashed #000000;
-      outline: none; border-radius: 2px; z-index: 25; line-height: 1.1;
-      font-family: Arial, Helvetica, sans-serif; white-space: pre; overflow: visible;
+      position: absolute; margin: 0; padding: 0 3px; border: 1.5px dashed #000000;
+      outline: none; border-radius: 3px; z-index: 25; line-height: 1.15;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
+      white-space: pre; overflow: visible;
     }
     #inline-actions {
-      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
       background-color: #ffffff; color: #000000; border: 1.5px solid #000000;
-      border-radius: 999px; padding: 6px 12px; display: none; align-items: center; gap: 10px; z-index: 40;
+      border-radius: 18px; padding: 8px 12px; display: none; flex-direction: column;
+      align-items: center; gap: 8px; z-index: 40; max-width: 96vw;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.12);
     }
+    .action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
     .pill-btn {
       background: #ffffff; color: #000000; border: 1px solid #000000;
-      border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+      border-radius: 999px; padding: 5px 11px; font-size: 13px; font-weight: 700; cursor: pointer;
     }
     .pill-btn.done { background: #000000; color: #ffffff; }
+    #size-label { font-size: 12px; font-weight: 700; min-width: 44px; text-align: center; }
+    #font-slider { width: 110px; accent-color: #000000; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -104,8 +112,16 @@
       </div>
     </div>
     <div id="inline-actions">
-      <button id="remove-word-btn" class="pill-btn" type="button">রিমুভ</button>
-      <button id="apply-word-btn" class="pill-btn done" type="button">ঠিক আছে</button>
+      <div class="action-row">
+        <button id="size-down-btn" class="pill-btn" type="button">A- ছোট</button>
+        <input id="font-slider" type="range" min="10" max="140" value="24" />
+        <button id="size-up-btn" class="pill-btn" type="button">A+ বড়</button>
+        <span id="size-label">24px</span>
+      </div>
+      <div class="action-row">
+        <button id="remove-word-btn" class="pill-btn" type="button">রিমুভ</button>
+        <button id="apply-word-btn" class="pill-btn done" type="button">ঠিক আছে</button>
+      </div>
     </div>
   </div>
 
@@ -127,10 +143,14 @@
     const inlineActions = document.getElementById('inline-actions');
     const removeWordBtn = document.getElementById('remove-word-btn');
     const applyWordBtn = document.getElementById('apply-word-btn');
+    const sizeDownBtn = document.getElementById('size-down-btn');
+    const sizeUpBtn = document.getElementById('size-up-btn');
+    const fontSlider = document.getElementById('font-slider');
+    const sizeLabel = document.getElementById('size-label');
 
     let detectedItems = [];
     let activeEdit = null;
-    let scale = 1, minScale = 0.2, maxScale = 6, translateX = 0, translateY = 0;
+    let scale = 1, fitScale = 1, minScale = 1, maxScale = 6, translateX = 0, translateY = 0;
 
     selectBtn.addEventListener('click', () => { fileInput.value = ''; fileInput.click(); });
     newPhotoBtn.addEventListener('click', () => { commitActiveEdit(); fileInput.value = ''; fileInput.click(); });
@@ -158,26 +178,67 @@
       canvas.height = img.naturalHeight;
       stage.style.width = img.naturalWidth + 'px';
       stage.style.height = img.naturalHeight + 'px';
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0);
-      fitImageToViewport();
-      runAIScan();
+      requestAnimationFrame(() => {
+        fitImageToViewport();
+        runAIScan();
+      });
+    }
+
+    function clampPosition(nextScale, nextX, nextY) {
+      const vw = viewport.clientWidth || window.innerWidth;
+      const vh = viewport.clientHeight || (window.innerHeight - 54);
+      const scaledW = canvas.width * nextScale;
+      const scaledH = canvas.height * nextScale;
+
+      let x = nextX;
+      let y = nextY;
+
+      if (scaledW <= vw) {
+        x = (vw - scaledW) / 2;
+      } else {
+        const minX = vw - scaledW;
+        const maxX = 0;
+        x = Math.min(maxX, Math.max(minX, x));
+      }
+
+      if (scaledH <= vh) {
+        y = (vh - scaledH) / 2;
+      } else {
+        const minY = vh - scaledH;
+        const maxY = 0;
+        y = Math.min(maxY, Math.max(minY, y));
+      }
+
+      return { x, y };
     }
 
     function fitImageToViewport() {
-      const vw = viewport.clientWidth, vh = viewport.clientHeight;
-      if (!canvas.width || !canvas.height) return;
-      const fit = Math.min(vw / canvas.width, vh / canvas.height) * 0.96;
-      scale = fit;
-      minScale = fit * 0.6;
-      maxScale = Math.max(5, fit * 8);
+      const vw = viewport.clientWidth || window.innerWidth;
+      const vh = viewport.clientHeight || (window.innerHeight - 54);
+      if (!canvas.width || !canvas.height || !vw || !vh) return;
+      fitScale = Math.min(vw / canvas.width, vh / canvas.height) * 0.94;
+      scale = fitScale;
+      minScale = fitScale;
+      maxScale = Math.max(5, fitScale * 6);
       translateX = (vw - canvas.width * scale) / 2;
       translateY = (vh - canvas.height * scale) / 2;
       applyTransform();
     }
 
     function applyTransform() {
+      const clamped = clampPosition(scale, translateX, translateY);
+      translateX = clamped.x;
+      translateY = clamped.y;
       stage.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
     }
+
+    window.addEventListener('resize', () => {
+      if (editorScreen.style.display === 'flex' && canvas.width && canvas.height) {
+        fitImageToViewport();
+      }
+    });
 
     resetZoomBtn.addEventListener('click', () => fitImageToViewport());
 
@@ -222,7 +283,15 @@
           .filter(w => w.text && w.text.trim().length > 0 && w.confidence > 35)
           .map((w, idx) => {
             const colors = sampleColors(w.bbox);
-            return { id: idx, text: w.text, bbox: { ...w.bbox }, bgColor: colors.bg, fgColor: colors.fg };
+            const h = Math.max(14, w.bbox.y1 - w.bbox.y0);
+            return {
+              id: idx,
+              text: w.text,
+              bbox: { ...w.bbox },
+              fontSize: Math.max(12, Math.min(140, Math.round(h))),
+              bgColor: colors.bg,
+              fgColor: colors.fg
+            };
           });
         renderWordBoxes();
         scanOverlay.style.display = 'none';
@@ -240,19 +309,36 @@
         box.className = 'word-box';
         box.style.left = item.bbox.x0 + 'px';
         box.style.top = item.bbox.y0 + 'px';
-        box.style.width = Math.max(12, item.bbox.x1 - item.bbox.x0) + 'px';
-        box.style.height = Math.max(12, item.bbox.y1 - item.bbox.y0) + 'px';
+        box.style.width = Math.max(14, item.bbox.x1 - item.bbox.x0) + 'px';
+        box.style.height = Math.max(14, item.bbox.y1 - item.bbox.y0) + 'px';
         box.addEventListener('click', (e) => { e.stopPropagation(); openInlineEditor(item); });
         textLayer.appendChild(box);
       });
     }
 
+    function updateActiveFontSize(newSize) {
+      if (!activeEdit) return;
+      const clampedSize = Math.max(10, Math.min(140, Math.round(newSize)));
+      activeEdit.fontSize = clampedSize;
+      activeEdit.item.fontSize = clampedSize;
+      activeEdit.input.style.fontSize = clampedSize + 'px';
+      const boxH = Math.max(clampedSize + 6, (activeEdit.item.bbox.y1 - activeEdit.item.bbox.y0) + 4);
+      activeEdit.input.style.height = boxH + 'px';
+      const minW = Math.max(28, (activeEdit.item.bbox.x1 - activeEdit.item.bbox.x0) + 10);
+      const textW = Math.max(minW, (activeEdit.input.value.length + 1) * clampedSize * 0.62);
+      activeEdit.input.style.width = textW + 'px';
+      fontSlider.value = clampedSize;
+      sizeLabel.textContent = clampedSize + 'px';
+    }
+
     function openInlineEditor(item) {
       if (activeEdit && activeEdit.item.id === item.id) return;
       commitActiveEdit();
-      const h = Math.max(14, item.bbox.y1 - item.bbox.y0);
-      const w = Math.max(24, item.bbox.x1 - item.bbox.x0);
-      const fontSize = Math.round(h * 0.85);
+      const rawH = Math.max(14, item.bbox.y1 - item.bbox.y0);
+      const w = Math.max(28, item.bbox.x1 - item.bbox.x0);
+      const fontSize = item.fontSize || Math.max(12, Math.min(140, Math.round(rawH)));
+      item.fontSize = fontSize;
+
       const input = document.createElement('input');
       input.type = 'text';
       input.className = 'inline-input';
@@ -260,20 +346,24 @@
       input.style.left = (item.bbox.x0 - 2) + 'px';
       input.style.top = (item.bbox.y0 - 2) + 'px';
       input.style.minWidth = (w + 10) + 'px';
-      input.style.width = Math.max(w + 10, item.text.length * fontSize * 0.65) + 'px';
-      input.style.height = (h + 4) + 'px';
+      input.style.width = Math.max(w + 10, (item.text.length + 1) * fontSize * 0.62) + 'px';
+      input.style.height = Math.max(rawH + 4, fontSize + 6) + 'px';
       input.style.fontSize = fontSize + 'px';
       input.style.fontWeight = '600';
       input.style.backgroundColor = item.bgColor;
       input.style.color = item.fgColor;
+
       input.addEventListener('input', () => {
-        input.style.width = Math.max(w + 10, (input.value.length + 1) * fontSize * 0.62) + 'px';
+        input.style.width = Math.max(w + 10, (input.value.length + 1) * activeEdit.fontSize * 0.62) + 'px';
       });
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commitActiveEdit(); } });
       input.addEventListener('click', (e) => e.stopPropagation());
       input.addEventListener('touchstart', (e) => e.stopPropagation());
+
       stage.appendChild(input);
       activeEdit = { item, input, fontSize };
+      fontSlider.value = fontSize;
+      sizeLabel.textContent = fontSize + 'px';
       inlineActions.style.display = 'flex';
       setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 20);
     }
@@ -282,14 +372,17 @@
       if (!activeEdit) return;
       const { item, input, fontSize } = activeEdit;
       const newText = forceRemove ? '' : input.value;
-      const pad = 2;
-      const x = Math.max(0, item.bbox.x0 - pad), y = Math.max(0, item.bbox.y0 - pad);
+      const pad = 3;
+      const x = Math.max(0, item.bbox.x0 - pad);
+      const y = Math.max(0, item.bbox.y0 - pad);
       const oldW = Math.max(item.bbox.x1 - item.bbox.x0, input.offsetWidth) + pad * 2;
-      const h = (item.bbox.y1 - item.bbox.y0) + pad * 2;
+      const h = Math.max(item.bbox.y1 - item.bbox.y0, fontSize * 1.2) + pad * 2;
+
       ctx.fillStyle = item.bgColor;
       ctx.fillRect(x, y, oldW, h);
+
       if (newText.trim() !== '') {
-        ctx.font = `600 ${fontSize}px Arial, Helvetica, sans-serif`;
+        ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif`;
         ctx.fillStyle = item.fgColor;
         ctx.textBaseline = 'middle';
         const textWidth = ctx.measureText(newText).width;
@@ -298,15 +391,38 @@
           ctx.fillRect(x, y, textWidth + pad * 2, h);
           ctx.fillStyle = item.fgColor;
         }
-        ctx.fillText(newText, item.bbox.x0, item.bbox.y0 + (item.bbox.y1 - item.bbox.y0) / 2);
+        const centerY = item.bbox.y0 + Math.max(item.bbox.y1 - item.bbox.y0, fontSize) / 2;
+        ctx.fillText(newText, item.bbox.x0, centerY);
         item.bbox.x1 = item.bbox.x0 + Math.max(20, textWidth);
       }
+
       item.text = newText;
       input.remove();
       activeEdit = null;
       inlineActions.style.display = 'none';
       renderWordBoxes();
     }
+
+    sizeDownBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!activeEdit) return;
+      updateActiveFontSize(activeEdit.fontSize - 2);
+    });
+
+    sizeUpBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!activeEdit) return;
+      updateActiveFontSize(activeEdit.fontSize + 2);
+    });
+
+    fontSlider.addEventListener('input', (e) => {
+      e.stopPropagation();
+      if (!activeEdit) return;
+      updateActiveFontSize(Number(e.target.value));
+    });
+
+    inlineActions.addEventListener('click', (e) => e.stopPropagation());
+    inlineActions.addEventListener('touchstart', (e) => e.stopPropagation());
 
     removeWordBtn.addEventListener('click', (e) => { e.stopPropagation(); commitActiveEdit(true); });
     applyWordBtn.addEventListener('click', (e) => { e.stopPropagation(); commitActiveEdit(false); });
@@ -316,11 +432,18 @@
       const rect = stage.getBoundingClientRect();
       const clickX = (e.clientX - rect.left) / scale;
       const clickY = (e.clientY - rect.top) / scale;
-      const defaultH = Math.max(24, Math.round(canvas.height * 0.03));
+      const defaultH = Math.max(24, Math.round(canvas.height * 0.035));
       const manualItem = {
         id: Date.now(), text: '',
-        bbox: { x0: Math.max(0, clickX - 10), y0: Math.max(0, clickY - defaultH / 2), x1: Math.min(canvas.width, clickX + 90), y1: Math.min(canvas.height, clickY + defaultH / 2) },
-        bgColor: '#ffffff', fgColor: '#000000'
+        bbox: {
+          x0: Math.max(0, clickX - 10),
+          y0: Math.max(0, clickY - defaultH / 2),
+          x1: Math.min(canvas.width, clickX + 90),
+          y1: Math.min(canvas.height, clickY + defaultH / 2)
+        },
+        fontSize: defaultH,
+        bgColor: '#ffffff',
+        fgColor: '#000000'
       };
       const colors = sampleColors(manualItem.bbox);
       manualItem.bgColor = colors.bg;
