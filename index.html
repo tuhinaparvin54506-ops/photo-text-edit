@@ -97,7 +97,10 @@
     }
     @keyframes scanUpDown { 0% { top: 0%; } 100% { top: calc(100% - 52px); } }
     #text-layer { position: absolute; inset: 0; z-index: 10; }
-    .word-box { position: absolute; cursor: text; border-radius: 2px; }
+    .word-box {
+      position: absolute; cursor: text; border-radius: 2px;
+      background-color: rgba(0, 0, 0, 0.001);
+    }
     .inline-input {
       position: absolute; margin: 0; padding: 0 3px; border: 1.5px solid #000000;
       outline: none; border-radius: 3px; z-index: 25; line-height: 1.15;
@@ -208,6 +211,11 @@
     let pdfDoc = null;
     let currentPdfPage = 1;
     let totalPdfPages = 0;
+    let scanToken = 0;
+
+    function stopScanOverlay() {
+      scanOverlay.style.display = 'none';
+    }
 
     function getInkColorFromStrength(strength) {
       const s = Math.max(0, Math.min(100, Number(strength)));
@@ -270,9 +278,11 @@
 
     async function loadPdfFile(file) {
       if (!window.pdfjsLib) {
-        alert('PDF লোডার লোড হয়নি, ইন্টারনেট সংযোগ চেক করুন।');
+        stopScanOverlay();
+        statusText.textContent = 'PDF লোডার নেই';
         return;
       }
+      scanToken++;
       homeScreen.style.display = 'none';
       editorScreen.style.display = 'flex';
       statusText.textContent = 'PDF লোড হচ্ছে...';
@@ -285,6 +295,7 @@
         updatePdfPageControls();
         await renderPdfPageToCanvas(currentPdfPage);
       } catch (err) {
+        stopScanOverlay();
         statusText.textContent = 'PDF খোলা যায়নি';
       }
     }
@@ -297,30 +308,40 @@
 
     async function renderPdfPageToCanvas(pageNum) {
       if (!pdfDoc) return;
+      const myToken = ++scanToken;
       commitActiveEdit(false);
       textLayer.innerHTML = '';
       detectedItems = [];
       activeEdit = null;
       statusText.textContent = `পৃষ্ঠা ${pageNum} তৈরি হচ্ছে...`;
 
-      const page = await pdfDoc.getPage(pageNum);
-      const viewportPdf = page.getViewport({ scale: 2.0 });
+      try {
+        const page = await pdfDoc.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1.0 });
+        const maxSide = Math.max(baseViewport.width, baseViewport.height);
+        const renderScale = maxSide > 1400 ? (1400 / maxSide) : 1.5;
+        const viewportPdf = page.getViewport({ scale: renderScale });
 
-      canvas.width = Math.round(viewportPdf.width);
-      canvas.height = Math.round(viewportPdf.height);
-      stage.style.width = canvas.width + 'px';
-      stage.style.height = canvas.height + 'px';
+        canvas.width = Math.max(1, Math.round(viewportPdf.width));
+        canvas.height = Math.max(1, Math.round(viewportPdf.height));
+        stage.style.width = canvas.width + 'px';
+        stage.style.height = canvas.height + 'px';
 
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      await page.render({ canvasContext: ctx, viewport: viewportPdf }).promise;
+        await page.render({ canvasContext: ctx, viewport: viewportPdf }).promise;
+        if (myToken !== scanToken) return;
 
-      requestAnimationFrame(() => {
         fitImageToViewport();
-        runAIScan();
-      });
+        await runAIScan(myToken);
+      } catch (err) {
+        if (myToken === scanToken) {
+          stopScanOverlay();
+          statusText.textContent = 'ট্যাপ করে লিখুন';
+        }
+      }
     }
 
     prevPdfBtn.addEventListener('click', async (e) => {
@@ -342,6 +363,7 @@
     });
 
     function setupCanvasAndScan(img) {
+      const myToken = ++scanToken;
       homeScreen.style.display = 'none';
       editorScreen.style.display = 'flex';
       textLayer.innerHTML = '';
@@ -355,7 +377,7 @@
       ctx.drawImage(img, 0, 0);
       requestAnimationFrame(() => {
         fitImageToViewport();
-        runAIScan();
+        runAIScan(myToken);
       });
     }
 
@@ -452,14 +474,15 @@
       return `rgb(${bgR}, ${bgG}, ${bgB})`;
     }
 
-    async function runAIScan() {
+    async function runAIScan(myToken = scanToken) {
       scanOverlay.style.display = 'block';
       statusText.textContent = 'স্ক্যান হচ্ছে...';
       try {
         const result = await Tesseract.recognize(canvas, 'eng+ben', { logger: () => {} });
+        if (myToken !== scanToken) return;
         const words = (result && result.data && result.data.words) ? result.data.words : [];
         detectedItems = words
-          .filter(w => w.text && w.text.trim().length > 0 && w.confidence > 35)
+          .filter(w => w.text && w.text.trim().length > 0 && w.confidence > 30)
           .map((w, idx) => {
             const bg = sampleBgColor(w.bbox);
             const h = Math.max(14, w.bbox.y1 - w.bbox.y0);
@@ -474,11 +497,16 @@
             };
           });
         renderWordBoxes();
-        scanOverlay.style.display = 'none';
         statusText.textContent = 'লেখায় ট্যাপ করুন';
       } catch (err) {
-        scanOverlay.style.display = 'none';
-        statusText.textContent = 'ট্যাপ করে লিখুন';
+        if (myToken === scanToken) {
+          renderWordBoxes();
+          statusText.textContent = 'ট্যাপ করে লিখুন';
+        }
+      } finally {
+        if (myToken === scanToken) {
+          stopScanOverlay();
+        }
       }
     }
 
@@ -516,6 +544,7 @@
     }
 
     function openInlineEditor(item) {
+      stopScanOverlay();
       if (activeEdit && activeEdit.item.id === item.id) return;
       commitActiveEdit(false);
 
@@ -634,6 +663,7 @@
     });
 
     stage.addEventListener('click', (e) => {
+      stopScanOverlay();
       if (activeEdit) {
         commitActiveEdit(false);
         return;
