@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#ffffff" />
   <title>এমডি শাহজাহান</title>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -85,28 +85,13 @@
       transform-origin: 0 0; will-change: transform; user-select: none;
     }
     #main-canvas { display: block; max-width: none; }
-    #scan-overlay {
-      position: absolute; inset: 0; pointer-events: none; display: none; overflow: hidden; z-index: 15;
-    }
-    #scan-beam {
-      position: absolute; left: 0; width: 100%; height: 52px;
-      background: linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(255,255,255,0.88) 50%, rgba(255,255,255,0) 100%);
-      border-top: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
-      box-shadow: 0 0 18px 6px rgba(255,255,255,0.95);
-      animation: scanUpDown 1.7s ease-in-out infinite alternate;
-    }
-    @keyframes scanUpDown { 0% { top: 0%; } 100% { top: calc(100% - 52px); } }
-    #text-layer { position: absolute; inset: 0; z-index: 10; }
-    .word-box {
-      position: absolute; cursor: text; border-radius: 2px;
-      background-color: rgba(0, 0, 0, 0.001);
-    }
-    .inline-input {
-      position: absolute; margin: 0; padding: 0 3px; border: 1.5px solid #000000;
-      outline: none; border-radius: 3px; z-index: 25; line-height: 1.15;
+    #text-layer { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+    .txt, .inline-input {
+      position: absolute; margin: 0; padding: 0; border: 0; white-space: pre; line-height: 1.2; font-weight: 600;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
-      white-space: pre; overflow: visible;
     }
+    .txt { pointer-events: auto; cursor: move; touch-action: none; }
+    .inline-input { z-index: 25; background: transparent; outline: 1px dashed #777; }
   </style>
 </head>
 <body>
@@ -141,7 +126,7 @@
           <button id="size-down-btn" class="mini-btn" type="button">A- ছোট</button>
           <div class="slider-wrap">
             <span class="slider-tag">সাইজ</span>
-            <input id="font-slider" class="range-ctrl" type="range" min="10" max="140" value="24" />
+            <input id="font-slider" class="range-ctrl" type="range" min="4" max="200" value="24" />
           </div>
           <button id="size-up-btn" class="mini-btn" type="button">A+ বড়</button>
           <span id="size-label" class="val-tag">24px</span>
@@ -163,610 +148,250 @@
       <div id="stage">
         <canvas id="main-canvas"></canvas>
         <div id="text-layer"></div>
-        <div id="scan-overlay"><div id="scan-beam"></div></div>
       </div>
     </div>
   </div>
 
   <script>
-    if (window.pdfjsLib) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const $ = id => document.getElementById(id);
+    const viewport = $('viewport'), stage = $('stage'), canvas = $('main-canvas'), ctx = canvas.getContext('2d');
+    const layer = $('text-layer'), slider = $('font-slider'), inkSlider = $('ink-slider');
+    const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif';
+
+    let pdfDoc = null, pdfBytes = null, photo = null, fileName = 'document';
+    let pageNum = 1, pageW = 0, pageH = 0, token = 0;
+    let items = [], selected = null, input = null;
+    let size = 14, ink = 100;
+    let scale = 1, minScale = 1, maxScale = 6, tx = 0, ty = 0, moved = false;
+
+    const color = s => { const v = Math.round(165 * (1 - s / 100)); return `rgb(${v},${v},${v})`; };
+    const status = t => $('status-text').textContent = t;
+
+    function syncTools() {
+      const s = selected ? selected.size : size, k = selected ? selected.ink : ink;
+      slider.value = s; $('size-label').textContent = Math.round(s) + 'px';
+      inkSlider.value = k; $('ink-label').textContent = k + '%';
+      $('black-ink-btn').classList.toggle('active', k === 100);
     }
-
-    const homeScreen = document.getElementById('home-screen');
-    const editorScreen = document.getElementById('editor-screen');
-    const selectBtn = document.getElementById('select-btn');
-    const fileInput = document.getElementById('file-input');
-    const newPhotoBtn = document.getElementById('new-photo-btn');
-    const resetZoomBtn = document.getElementById('reset-zoom-btn');
-    const saveBtn = document.getElementById('save-btn');
-    const removeWordBtn = document.getElementById('remove-word-btn');
-    const statusText = document.getElementById('status-text');
-    const viewport = document.getElementById('viewport');
-    const stage = document.getElementById('stage');
-    const canvas = document.getElementById('main-canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const textLayer = document.getElementById('text-layer');
-    const scanOverlay = document.getElementById('scan-overlay');
-
-    const pdfPageBar = document.getElementById('pdf-page-bar');
-    const prevPdfBtn = document.getElementById('prev-pdf-btn');
-    const nextPdfBtn = document.getElementById('next-pdf-btn');
-    const pdfPageInfo = document.getElementById('pdf-page-info');
-
-    const sizeDownBtn = document.getElementById('size-down-btn');
-    const sizeUpBtn = document.getElementById('size-up-btn');
-    const fontSlider = document.getElementById('font-slider');
-    const sizeLabel = document.getElementById('size-label');
-
-    const blackInkBtn = document.getElementById('black-ink-btn');
-    const inkSlider = document.getElementById('ink-slider');
-    const inkLabel = document.getElementById('ink-label');
-
-    let detectedItems = [];
-    let activeEdit = null;
-    let currentInkStrength = 100;
-    let scale = 1, fitScale = 1, minScale = 1, maxScale = 6, translateX = 0, translateY = 0;
-
-    let pdfDoc = null;
-    let currentPdfPage = 1;
-    let totalPdfPages = 0;
-    let scanToken = 0;
-    let scanSafetyTimer = null;
-
-    function stopScanOverlay() {
-      if (scanSafetyTimer) {
-        clearTimeout(scanSafetyTimer);
-        scanSafetyTimer = null;
+    function styleEl(el, it) {
+      Object.assign(el.style, { left: it.x + 'px', top: it.y + 'px', fontSize: it.size + 'px', height: it.size * 1.2 + 'px', color: color(it.ink) });
+    }
+    function fitInput() {
+      ctx.save(); ctx.font = `600 ${selected.size}px ${FONT}`;
+      input.style.width = Math.max(selected.size * 3, ctx.measureText(input.value).width + selected.size) + 'px';
+      ctx.restore();
+    }
+    function render() {
+      layer.innerHTML = '';
+      items.filter(i => i.page === pageNum && !(input && i === selected)).forEach(it => {
+        const d = document.createElement('div');
+        d.className = 'txt'; d.textContent = it.text; styleEl(d, it); addDrag(d, it);
+        layer.appendChild(d);
+      });
+    }
+    function commit() {
+      if (input) {
+        selected.text = input.value;
+        if (!selected.text.trim()) items = items.filter(i => i !== selected);
+        input.remove(); input = null;
       }
-      scanOverlay.style.display = 'none';
+      selected = null; render(); syncTools();
+    }
+    function edit(it) {
+      commit(); selected = it;
+      input = document.createElement('input');
+      input.className = 'inline-input'; input.value = it.text; styleEl(input, it);
+      input.addEventListener('input', () => { selected.text = input.value; fitInput(); });
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') commit(); });
+      ['click', 'touchstart'].forEach(n => input.addEventListener(n, e => e.stopPropagation()));
+      stage.appendChild(input); fitInput(); render(); syncTools(); input.focus();
+    }
+    function addDrag(el, it) {
+      let start = null, dragged = false;
+      el.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
+      el.addEventListener('pointerdown', e => {
+        e.stopPropagation(); el.setPointerCapture(e.pointerId);
+        start = { px: e.clientX, py: e.clientY, x: it.x, y: it.y }; dragged = false;
+      });
+      el.addEventListener('pointermove', e => {
+        if (!start) return;
+        const dx = e.clientX - start.px, dy = e.clientY - start.py;
+        if (Math.hypot(dx, dy) > 5) dragged = true;
+        if (dragged) { it.x = start.x + dx / scale; it.y = start.y + dy / scale; styleEl(el, it); }
+      });
+      el.addEventListener('pointerup', () => { start = null; });
+      el.addEventListener('pointercancel', () => { start = null; });
+      el.addEventListener('click', e => { e.stopPropagation(); if (!dragged) edit(it); });
     }
 
-    function getInkColorFromStrength(strength) {
-      const s = Math.max(0, Math.min(100, Number(strength)));
-      const shade = Math.round(165 * (1 - s / 100));
-      return `rgb(${shade}, ${shade}, ${shade})`;
+    function apply() {
+      const vw = viewport.clientWidth, vh = viewport.clientHeight, w = pageW * scale, h = pageH * scale;
+      tx = w <= vw ? (vw - w) / 2 : Math.min(0, Math.max(vw - w, tx));
+      ty = h <= vh ? (vh - h) / 2 : Math.min(0, Math.max(vh - h, ty));
+      stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    }
+    function fit() {
+      minScale = scale = Math.min(viewport.clientWidth / pageW, viewport.clientHeight / pageH) * 0.96;
+      maxScale = scale * 8; apply();
+    }
+    function setPage(w, h) {
+      pageW = w; pageH = h;
+      stage.style.width = canvas.style.width = w + 'px';
+      stage.style.height = canvas.style.height = h + 'px';
+    }
+    function openEditor() {
+      $('home-screen').style.display = 'none';
+      $('editor-screen').style.display = 'flex';
+      items = []; selected = null; if (input) input.remove(); input = null; layer.innerHTML = '';
     }
 
-    function applyInkStrength(strength, syncItem = true) {
-      currentInkStrength = Math.max(0, Math.min(100, Math.round(strength)));
-      inkSlider.value = currentInkStrength;
-      inkLabel.textContent = currentInkStrength + '%';
-      if (currentInkStrength === 100) {
-        blackInkBtn.classList.add('active');
-      } else {
-        blackInkBtn.classList.remove('active');
-      }
-      const color = getInkColorFromStrength(currentInkStrength);
-      if (activeEdit) {
-        if (syncItem) {
-          activeEdit.item.fgColor = color;
-          activeEdit.item.inkStrength = currentInkStrength;
-        }
-        activeEdit.input.style.color = color;
-      }
+    async function renderPage() {
+      const my = ++token;
+      status('পৃষ্ঠা তৈরি হচ্ছে...');
+      const page = await pdfDoc.getPage(pageNum);
+      const base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(3, 2600 / Math.max(base.width, base.height)) });
+      const tmp = document.createElement('canvas');
+      tmp.width = vp.width; tmp.height = vp.height;
+      await page.render({ canvasContext: tmp.getContext('2d'), viewport: vp }).promise;
+      if (my !== token) return;
+      canvas.width = tmp.width; canvas.height = tmp.height; ctx.drawImage(tmp, 0, 0);
+      setPage(base.width, base.height); fit(); render();
+      $('pdf-page-info').textContent = `পৃষ্ঠা: ${pageNum} / ${pdfDoc.numPages}`;
+      $('prev-pdf-btn').disabled = pageNum <= 1;
+      $('next-pdf-btn').disabled = pageNum >= pdfDoc.numPages;
+      status('খালি জায়গায় ট্যাপ করুন');
     }
 
-    blackInkBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      applyInkStrength(100, true);
-    });
-
-    inkSlider.addEventListener('input', (e) => {
-      e.stopPropagation();
-      applyInkStrength(Number(e.target.value), true);
-    });
-
-    selectBtn.addEventListener('click', () => { fileInput.value = ''; fileInput.click(); });
-    newPhotoBtn.addEventListener('click', () => { commitActiveEdit(false); fileInput.value = ''; fileInput.click(); });
-
-    fileInput.addEventListener('change', async (e) => {
-      const file = e.target.files && e.target.files[0];
+    $('select-btn').onclick = $('new-photo-btn').onclick = () => { $('file-input').value = ''; $('file-input').click(); };
+    $('file-input').onchange = async e => {
+      const file = e.target.files[0];
       if (!file) return;
-
+      fileName = file.name.replace(/\.[^.]+$/, '');
       const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-      if (isPdf) {
-        await loadPdfFile(file);
-      } else {
-        pdfDoc = null;
-        totalPdfPages = 0;
-        pdfPageBar.style.display = 'none';
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          const img = new Image();
-          img.onload = () => setupCanvasAndScan(img);
-          img.src = ev.target.result;
-        };
-        reader.readAsDataURL(file);
-      }
-    });
-
-    async function loadPdfFile(file) {
-      scanToken++;
-      stopScanOverlay();
-      homeScreen.style.display = 'none';
-      editorScreen.style.display = 'flex';
-      statusText.textContent = 'PDF লোড হচ্ছে...';
-
-      if (!window.pdfjsLib) {
-        statusText.textContent = 'PDF লোডার নেই';
-        return;
-      }
-
       try {
-        const arrayBuffer = await file.arrayBuffer();
-        const loadingTask = pdfjsLib.getDocument({
-          data: arrayBuffer,
-          disableAutoFetch: true,
-          disableStream: true
-        });
-        pdfDoc = await loadingTask.promise;
-        totalPdfPages = pdfDoc.numPages;
-        currentPdfPage = 1;
-        pdfPageBar.style.display = totalPdfPages > 1 ? 'flex' : 'none';
-        updatePdfPageControls();
-        await renderPdfPageToCanvas(currentPdfPage);
-      } catch (err) {
-        stopScanOverlay();
-        statusText.textContent = 'ট্যাপ করে লিখুন';
-      }
-    }
-
-    function updatePdfPageControls() {
-      pdfPageInfo.textContent = `পৃষ্ঠা: ${currentPdfPage} / ${totalPdfPages}`;
-      prevPdfBtn.disabled = currentPdfPage <= 1;
-      nextPdfBtn.disabled = currentPdfPage >= totalPdfPages;
-    }
-
-    async function renderPdfPageToCanvas(pageNum) {
-      if (!pdfDoc) return;
-      const myToken = ++scanToken;
-      commitActiveEdit(false);
-      textLayer.innerHTML = '';
-      detectedItems = [];
-      activeEdit = null;
-      statusText.textContent = `পৃষ্ঠা ${pageNum} তৈরি হচ্ছে...`;
-
-      try {
-        const page = await pdfDoc.getPage(pageNum);
-        const baseViewport = page.getViewport({ scale: 1.0 });
-        const maxSide = Math.max(baseViewport.width, baseViewport.height);
-        const renderScale = maxSide > 950 ? (950 / maxSide) : 1.25;
-        const viewportPdf = page.getViewport({ scale: renderScale });
-
-        canvas.width = Math.max(1, Math.round(viewportPdf.width));
-        canvas.height = Math.max(1, Math.round(viewportPdf.height));
-        stage.style.width = canvas.width + 'px';
-        stage.style.height = canvas.height + 'px';
-
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        await page.render({ canvasContext: ctx, viewport: viewportPdf }).promise;
-        if (myToken !== scanToken) return;
-
-        fitImageToViewport();
-        await runAIScan(myToken);
-      } catch (err) {
-        if (myToken === scanToken) {
-          stopScanOverlay();
-          statusText.textContent = 'ট্যাপ করে লিখুন';
-        }
-      }
-    }
-
-    prevPdfBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (pdfDoc && currentPdfPage > 1) {
-        currentPdfPage--;
-        updatePdfPageControls();
-        await renderPdfPageToCanvas(currentPdfPage);
-      }
-    });
-
-    nextPdfBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (pdfDoc && currentPdfPage < totalPdfPages) {
-        currentPdfPage++;
-        updatePdfPageControls();
-        await renderPdfPageToCanvas(currentPdfPage);
-      }
-    });
-
-    function setupCanvasAndScan(img) {
-      const myToken = ++scanToken;
-      homeScreen.style.display = 'none';
-      editorScreen.style.display = 'flex';
-      textLayer.innerHTML = '';
-      detectedItems = [];
-      activeEdit = null;
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      stage.style.width = img.naturalWidth + 'px';
-      stage.style.height = img.naturalHeight + 'px';
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0);
-      requestAnimationFrame(() => {
-        fitImageToViewport();
-        runAIScan(myToken);
-      });
-    }
-
-    function clampPosition(nextScale, nextX, nextY) {
-      const vw = viewport.clientWidth || window.innerWidth;
-      const vh = viewport.clientHeight || (window.innerHeight - 120);
-      const scaledW = canvas.width * nextScale;
-      const scaledH = canvas.height * nextScale;
-
-      let x = nextX;
-      let y = nextY;
-
-      if (scaledW <= vw) {
-        x = (vw - scaledW) / 2;
-      } else {
-        x = Math.min(0, Math.max(vw - scaledW, x));
-      }
-
-      if (scaledH <= vh) {
-        y = (vh - scaledH) / 2;
-      } else {
-        y = Math.min(0, Math.max(vh - scaledH, y));
-      }
-
-      return { x, y };
-    }
-
-    function fitImageToViewport() {
-      const vw = viewport.clientWidth || window.innerWidth;
-      const vh = viewport.clientHeight || (window.innerHeight - 120);
-      if (!canvas.width || !canvas.height || !vw || !vh) return;
-      fitScale = Math.min(vw / canvas.width, vh / canvas.height) * 0.94;
-      scale = fitScale;
-      minScale = fitScale;
-      maxScale = Math.max(5, fitScale * 6);
-      translateX = (vw - canvas.width * scale) / 2;
-      translateY = (vh - canvas.height * scale) / 2;
-      applyTransform();
-    }
-
-    function applyTransform() {
-      const clamped = clampPosition(scale, translateX, translateY);
-      translateX = clamped.x;
-      translateY = clamped.y;
-      stage.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
-    }
-
-    resetZoomBtn.addEventListener('click', () => fitImageToViewport());
-
-    function colorLuminance(r, g, b) {
-      return 0.299 * r + 0.587 * g + 0.114 * b;
-    }
-
-    function sampleBgColor(bbox) {
-      const x0 = Math.max(0, Math.floor(bbox.x0));
-      const y0 = Math.max(0, Math.floor(bbox.y0));
-      const x1 = Math.min(canvas.width - 1, Math.ceil(bbox.x1));
-      const y1 = Math.min(canvas.height - 1, Math.ceil(bbox.y1));
-
-      const pad = 4;
-      const sx0 = Math.max(0, x0 - pad);
-      const sy0 = Math.max(0, y0 - pad);
-      const sx1 = Math.min(canvas.width - 1, x1 + pad);
-      const sy1 = Math.min(canvas.height - 1, y1 + pad);
-
-      const borderColors = [];
-      for (let x = sx0; x <= sx1; x += 2) {
-        const topP = ctx.getImageData(x, sy0, 1, 1).data;
-        const botP = ctx.getImageData(x, sy1, 1, 1).data;
-        borderColors.push([topP[0], topP[1], topP[2]]);
-        borderColors.push([botP[0], botP[1], botP[2]]);
-      }
-      for (let y = sy0; y <= sy1; y += 2) {
-        const leftP = ctx.getImageData(sx0, y, 1, 1).data;
-        const rightP = ctx.getImageData(sx1, y, 1, 1).data;
-        borderColors.push([leftP[0], leftP[1], leftP[2]]);
-        borderColors.push([rightP[0], rightP[1], rightP[2]]);
-      }
-
-      borderColors.sort((a, b) => colorLuminance(a[0], a[1], a[2]) - colorLuminance(b[0], b[1], b[2]));
-      const midStart = Math.floor(borderColors.length * 0.25);
-      const midEnd = Math.max(midStart + 1, Math.floor(borderColors.length * 0.75));
-      const midSlice = borderColors.slice(midStart, midEnd);
-
-      let bgR = 255, bgG = 255, bgB = 255;
-      if (midSlice.length > 0) {
-        let rS = 0, gS = 0, bS = 0;
-        midSlice.forEach(c => { rS += c[0]; gS += c[1]; bS += c[2]; });
-        bgR = Math.round(rS / midSlice.length);
-        bgG = Math.round(gS / midSlice.length);
-        bgB = Math.round(bS / midSlice.length);
-      }
-
-      return `rgb(${bgR}, ${bgG}, ${bgB})`;
-    }
-
-    async function runAIScan(myToken = scanToken) {
-      stopScanOverlay();
-      scanOverlay.style.display = 'block';
-      statusText.textContent = 'স্ক্যান হচ্ছে...';
-
-      scanSafetyTimer = setTimeout(() => {
-        if (myToken === scanToken) {
-          stopScanOverlay();
-          renderWordBoxes();
-          statusText.textContent = 'ট্যাপ করে লিখুন';
-        }
-      }, 12000);
-
-      try {
-        const ocrPromise = Tesseract.recognize(canvas, 'eng+ben', { logger: () => {} });
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('OCR_TIMEOUT')), 11500)
-        );
-        const result = await Promise.race([ocrPromise, timeoutPromise]);
-        if (myToken !== scanToken) return;
-
-        const words = (result && result.data && result.data.words) ? result.data.words : [];
-        detectedItems = words
-          .filter(w => w.text && w.text.trim().length > 0 && w.confidence > 30)
-          .map((w, idx) => {
-            const bg = sampleBgColor(w.bbox);
-            const h = Math.max(14, w.bbox.y1 - w.bbox.y0);
-            return {
-              id: idx,
-              text: w.text,
-              bbox: { ...w.bbox },
-              fontSize: Math.max(12, Math.min(140, Math.round(h))),
-              bgColor: bg,
-              fgColor: getInkColorFromStrength(currentInkStrength),
-              inkStrength: currentInkStrength
-            };
-          });
-        renderWordBoxes();
-        statusText.textContent = 'লেখায় ট্যাপ করুন';
-      } catch (err) {
-        if (myToken === scanToken) {
-          renderWordBoxes();
-          statusText.textContent = 'ট্যাপ করে লিখুন';
-        }
-      } finally {
-        if (myToken === scanToken) {
-          stopScanOverlay();
-        }
-      }
-    }
-
-    function renderWordBoxes() {
-      textLayer.innerHTML = '';
-      detectedItems.forEach((item) => {
-        if (item.removed) return;
-        const box = document.createElement('div');
-        box.className = 'word-box';
-        box.style.left = item.bbox.x0 + 'px';
-        box.style.top = item.bbox.y0 + 'px';
-        box.style.width = Math.max(14, item.bbox.x1 - item.bbox.x0) + 'px';
-        box.style.height = Math.max(14, item.bbox.y1 - item.bbox.y0) + 'px';
-        box.addEventListener('click', (e) => {
-          e.stopPropagation();
-          openInlineEditor(item);
-        });
-        textLayer.appendChild(box);
-      });
-    }
-
-    function updateActiveFontSize(newSize) {
-      const clampedSize = Math.max(10, Math.min(140, Math.round(newSize)));
-      fontSlider.value = clampedSize;
-      sizeLabel.textContent = clampedSize + 'px';
-      if (!activeEdit) return;
-      activeEdit.fontSize = clampedSize;
-      activeEdit.item.fontSize = clampedSize;
-      activeEdit.input.style.fontSize = clampedSize + 'px';
-      const boxH = Math.max(clampedSize + 6, (activeEdit.item.bbox.y1 - activeEdit.item.bbox.y0) + 4);
-      activeEdit.input.style.height = boxH + 'px';
-      const minW = Math.max(28, (activeEdit.item.bbox.x1 - activeEdit.item.bbox.x0) + 10);
-      const textW = Math.max(minW, (activeEdit.input.value.length + 1) * clampedSize * 0.62);
-      activeEdit.input.style.width = textW + 'px';
-    }
-
-    function openInlineEditor(item) {
-      stopScanOverlay();
-      if (activeEdit && activeEdit.item.id === item.id) return;
-      commitActiveEdit(false);
-
-      const rawH = Math.max(14, item.bbox.y1 - item.bbox.y0);
-      const w = Math.max(28, item.bbox.x1 - item.bbox.x0);
-      const fontSize = item.fontSize || Math.max(12, Math.min(140, Math.round(rawH)));
-      item.fontSize = fontSize;
-
-      const inkStrength = typeof item.inkStrength === 'number' ? item.inkStrength : currentInkStrength;
-      const fgColor = getInkColorFromStrength(inkStrength);
-      item.inkStrength = inkStrength;
-      item.fgColor = fgColor;
-
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'inline-input';
-      input.value = item.text;
-      input.style.left = (item.bbox.x0 - 2) + 'px';
-      input.style.top = (item.bbox.y0 - 2) + 'px';
-      input.style.minWidth = (w + 10) + 'px';
-      input.style.width = Math.max(w + 10, (item.text.length + 1) * fontSize * 0.62) + 'px';
-      input.style.height = Math.max(rawH + 4, fontSize + 6) + 'px';
-      input.style.fontSize = fontSize + 'px';
-      input.style.fontWeight = '600';
-      input.style.backgroundColor = item.bgColor;
-      input.style.color = fgColor;
-
-      input.addEventListener('input', () => {
-        if (!activeEdit) return;
-        input.style.width = Math.max(w + 10, (input.value.length + 1) * activeEdit.fontSize * 0.62) + 'px';
-      });
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          commitActiveEdit(false);
-        }
-      });
-      input.addEventListener('click', (e) => e.stopPropagation());
-      input.addEventListener('touchstart', (e) => e.stopPropagation());
-
-      stage.appendChild(input);
-      activeEdit = { item, input, fontSize };
-      fontSlider.value = fontSize;
-      sizeLabel.textContent = fontSize + 'px';
-      applyInkStrength(inkStrength, false);
-
-      setTimeout(() => {
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      }, 30);
-    }
-
-    function commitActiveEdit(forceRemove = false) {
-      if (!activeEdit) return;
-      const { item, input, fontSize } = activeEdit;
-      const currentVal = input.value;
-      const changed = currentVal !== item.text || forceRemove || item.inkStrength !== currentInkStrength;
-
-      if (changed) {
-        const newText = forceRemove ? '' : currentVal;
-        const pad = 2;
-        const x = Math.max(0, item.bbox.x0 - pad);
-        const y = Math.max(0, item.bbox.y0 - pad);
-        const oldW = Math.max(item.bbox.x1 - item.bbox.x0, input.offsetWidth) + pad * 2;
-        const h = Math.max(item.bbox.y1 - item.bbox.y0, fontSize * 1.15) + pad * 2;
-
-        ctx.fillStyle = item.bgColor;
-        ctx.fillRect(x, y, oldW, h);
-
-        if (newText.trim() !== '') {
-          ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif`;
-          ctx.fillStyle = item.fgColor;
-          ctx.textBaseline = 'middle';
-          const textWidth = ctx.measureText(newText).width;
-          if (textWidth > oldW) {
-            ctx.fillStyle = item.bgColor;
-            ctx.fillRect(x, y, textWidth + pad * 2, h);
-            ctx.fillStyle = item.fgColor;
-          }
-          const centerY = item.bbox.y0 + Math.max(item.bbox.y1 - item.bbox.y0, fontSize) / 2;
-          ctx.fillText(newText, item.bbox.x0, centerY);
-          item.bbox.x1 = item.bbox.x0 + Math.max(20, textWidth);
-          item.removed = false;
+        if (isPdf) {
+          const bytes = await file.arrayBuffer();
+          const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+          openEditor(); pdfBytes = bytes; pdfDoc = doc; photo = null; pageNum = 1; size = 12;
+          $('pdf-page-bar').style.display = doc.numPages > 1 ? 'flex' : 'none';
+          syncTools(); await renderPage();
         } else {
-          item.removed = true;
+          const img = new Image(), url = URL.createObjectURL(file);
+          img.src = url; await img.decode();
+          openEditor(); token++; photo = img; pdfDoc = pdfBytes = null; pageNum = 1;
+          $('pdf-page-bar').style.display = 'none';
+          canvas.width = img.naturalWidth; canvas.height = img.naturalHeight; ctx.drawImage(img, 0, 0);
+          setPage(img.naturalWidth, img.naturalHeight); fit();
+          size = Math.min(200, Math.max(10, Math.round(pageW * 0.022))); syncTools();
+          URL.revokeObjectURL(url); status('খালি জায়গায় ট্যাপ করুন');
         }
+      } catch (err) { alert('ফাইল খোলা যায়নি: ' + err.message); }
+    };
 
-        item.text = newText;
-      }
+    $('prev-pdf-btn').onclick = () => { if (pageNum > 1) { commit(); pageNum--; layer.innerHTML = ''; renderPage(); } };
+    $('next-pdf-btn').onclick = () => { if (pageNum < pdfDoc.numPages) { commit(); pageNum++; layer.innerHTML = ''; renderPage(); } };
 
-      input.remove();
-      activeEdit = null;
-      renderWordBoxes();
+    function setSize(v) {
+      v = Math.max(4, Math.min(200, v));
+      if (selected) selected.size = v;
+      size = v;
+      if (input) { styleEl(input, selected); fitInput(); }
+      syncTools();
     }
+    function setInk(v) {
+      if (selected) selected.ink = v;
+      ink = v;
+      if (input) styleEl(input, selected);
+      syncTools();
+    }
+    slider.oninput = () => setSize(Number(slider.value));
+    $('size-down-btn').onclick = () => setSize((selected ? selected.size : size) - 1);
+    $('size-up-btn').onclick = () => setSize((selected ? selected.size : size) + 1);
+    inkSlider.oninput = () => setInk(Number(inkSlider.value));
+    $('black-ink-btn').onclick = () => setInk(100);
+    $('remove-word-btn').onclick = () => { if (input) { input.value = ''; commit(); } };
+    $('reset-zoom-btn').onclick = fit;
 
-    sizeDownBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const cur = activeEdit ? activeEdit.fontSize : Number(fontSlider.value);
-      updateActiveFontSize(cur - 2);
+    stage.addEventListener('click', e => {
+      if (moved) return;
+      if (input) return commit();
+      const r = stage.getBoundingClientRect();
+      const it = { page: pageNum, x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale - size * 0.6, text: '', size, ink };
+      items.push(it); edit(it);
     });
 
-    sizeUpBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const cur = activeEdit ? activeEdit.fontSize : Number(fontSlider.value);
-      updateActiveFontSize(cur + 2);
-    });
-
-    fontSlider.addEventListener('input', (e) => {
-      e.stopPropagation();
-      updateActiveFontSize(Number(e.target.value));
-    });
-
-    removeWordBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      commitActiveEdit(true);
-    });
-
-    stage.addEventListener('click', (e) => {
-      stopScanOverlay();
-      if (activeEdit) {
-        commitActiveEdit(false);
-        return;
-      }
-      const rect = stage.getBoundingClientRect();
-      const clickX = (e.clientX - rect.left) / scale;
-      const clickY = (e.clientY - rect.top) / scale;
-      const defaultH = Math.max(22, Math.round(canvas.height * 0.03));
-      const manualItem = {
-        id: Date.now(),
-        text: '',
-        bbox: {
-          x0: Math.max(0, clickX - 10),
-          y0: Math.max(0, clickY - defaultH / 2),
-          x1: Math.min(canvas.width, clickX + 90),
-          y1: Math.min(canvas.height, clickY + defaultH / 2)
-        },
-        fontSize: defaultH,
-        bgColor: '#ffffff',
-        fgColor: getInkColorFromStrength(currentInkStrength),
-        inkStrength: currentInkStrength,
-        removed: false
-      };
-      manualItem.bgColor = sampleBgColor(manualItem.bbox);
-      detectedItems.push(manualItem);
-      openInlineEditor(manualItem);
-    });
-
-    let isPanning = false, startPanX = 0, startPanY = 0, initialPinchDist = 0, initialScale = 1, pinchCenterX = 0, pinchCenterY = 0;
-    function getTouchDist(t1, t2) { return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY); }
-
-    viewport.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 1) {
-        isPanning = true;
-        startPanX = e.touches[0].clientX - translateX;
-        startPanY = e.touches[0].clientY - translateY;
-      } else if (e.touches.length === 2) {
-        isPanning = false;
-        initialPinchDist = getTouchDist(e.touches[0], e.touches[1]);
-        initialScale = scale;
-        const rect = viewport.getBoundingClientRect();
-        pinchCenterX = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left;
-        pinchCenterY = ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top;
+    let pan = null, pinch = null;
+    const dist = t => Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+    viewport.addEventListener('touchstart', e => {
+      const t = e.touches;
+      if (t.length === 1) { moved = false; pan = { x: t[0].clientX, y: t[0].clientY, tx, ty }; }
+      else if (t.length === 2) {
+        const r = viewport.getBoundingClientRect();
+        pan = null; moved = true;
+        pinch = { d: dist(t), s: scale, x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top };
       }
     }, { passive: true });
-
-    viewport.addEventListener('touchmove', (e) => {
-      if (e.touches.length === 1 && isPanning) {
-        translateX = e.touches[0].clientX - startPanX;
-        translateY = e.touches[0].clientY - startPanY;
-        applyTransform();
-      } else if (e.touches.length === 2 && initialPinchDist > 0) {
-        e.preventDefault();
-        const dist = getTouchDist(e.touches[0], e.touches[1]);
-        const nextScale = Math.min(maxScale, Math.max(minScale, initialScale * (dist / initialPinchDist)));
-        const ratio = nextScale / scale;
-        translateX = pinchCenterX - (pinchCenterX - translateX) * ratio;
-        translateY = pinchCenterY - (pinchCenterY - translateY) * ratio;
-        scale = nextScale;
-        applyTransform();
+    viewport.addEventListener('touchmove', e => {
+      e.preventDefault();
+      const t = e.touches;
+      if (t.length === 2 && pinch) {
+        const next = Math.min(maxScale, Math.max(minScale, pinch.s * dist(t) / pinch.d));
+        tx = pinch.x - (pinch.x - tx) * next / scale; ty = pinch.y - (pinch.y - ty) * next / scale;
+        scale = next; apply();
+      } else if (t.length === 1 && pan) {
+        const dx = t[0].clientX - pan.x, dy = t[0].clientY - pan.y;
+        if (Math.hypot(dx, dy) > 8) moved = true;
+        if (moved) { tx = pan.tx + dx; ty = pan.ty + dy; apply(); }
       }
     }, { passive: false });
+    viewport.addEventListener('touchend', () => { pan = pinch = null; });
 
-    viewport.addEventListener('touchend', () => { isPanning = false; initialPinchDist = 0; });
-
-    saveBtn.addEventListener('click', () => {
-      commitActiveEdit(false);
-      const link = document.createElement('a');
-      link.download = 'edited-photo-' + Date.now() + '.png';
-      link.href = canvas.toDataURL('image/png');
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      statusText.textContent = 'সেভ হয়েছে';
-      setTimeout(() => { statusText.textContent = 'লেখায় ট্যাপ করুন'; }, 1500);
+    window.addEventListener('resize', () => {
+      if (!pageW) return;
+      if (input) ty = viewport.clientHeight / 2 - selected.y * scale;
+      apply();
     });
+
+    function draw(c, it, x, y, k) {
+      c.font = `600 ${it.size * k}px ${FONT}`; c.fillStyle = color(it.ink); c.textBaseline = 'middle';
+      c.fillText(it.text, x * k, (y + it.size * 0.6) * k);
+    }
+    function download(blob, name) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+    $('save-btn').onclick = async () => {
+      commit(); status('সেভ হচ্ছে...');
+      try {
+        if (photo) {
+          const out = document.createElement('canvas');
+          out.width = photo.naturalWidth; out.height = photo.naturalHeight;
+          const c = out.getContext('2d'); c.drawImage(photo, 0, 0);
+          items.forEach(it => draw(c, it, it.x, it.y, 1));
+          out.toBlob(b => download(b, fileName + '-edited.png'), 'image/png');
+        } else {
+          const doc = await PDFLib.PDFDocument.load(pdfBytes.slice(0));
+          for (const it of items) {
+            const vp = (await pdfDoc.getPage(it.page)).getViewport({ scale: 1 });
+            const k = 5, m = document.createElement('canvas'), c = m.getContext('2d');
+            c.font = `600 ${it.size * k}px ${FONT}`;
+            const w = c.measureText(it.text).width / k + it.size * 0.4, h = it.size * 1.6;
+            m.width = Math.ceil(w * k); m.height = Math.ceil(h * k);
+            draw(c, it, 0, h / 2 - it.size * 0.6, k);
+            const png = await doc.embedPng(m.toDataURL('image/png'));
+            const top = it.y + it.size * 0.6 - h / 2;
+            const [x, y] = vp.convertToPdfPoint(it.x, top + h);
+            doc.getPage(it.page - 1).drawImage(png, { x, y, width: m.width / k, height: m.height / k, rotate: PDFLib.degrees(vp.rotation) });
+          }
+          download(new Blob([await doc.save()], { type: 'application/pdf' }), fileName + '-edited.pdf');
+        }
+        status('সেভ হয়েছে');
+      } catch (err) { status('সেভ হয়নি'); alert('সেভ করা যায়নি (PDF-এ পাসওয়ার্ড/লক থাকতে পারে): ' + err.message); }
+    };
   </script>
 </body>
 </html>
