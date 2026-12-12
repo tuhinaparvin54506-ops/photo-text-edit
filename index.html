@@ -91,7 +91,13 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
     }
     .txt { pointer-events: auto; cursor: move; touch-action: none; }
-    .inline-input { z-index: 25; background: transparent; outline: 1px dashed #777; }
+    .pdf-text-hit {
+      position: absolute; margin: 0; padding: 0; border: 0;
+      color: transparent; background: transparent; white-space: pre;
+      overflow: hidden; cursor: text; pointer-events: auto;
+      user-select: none; z-index: 12;
+    }
+    .inline-input { z-index: 25; background: #ffffff; outline: 1px dashed #777; color: #111111; }
   </style>
 </head>
 <body>
@@ -162,6 +168,7 @@
     let pdfDoc = null, pdfBytes = null, photo = null, fileName = 'document';
     let pageNum = 1, pageW = 0, pageH = 0, token = 0;
     let items = [], selected = null, input = null;
+    let pdfTextItems = [];
     let size = 14, ink = 100;
     let scale = 1, minScale = 1, maxScale = 6, tx = 0, ty = 0, moved = false;
 
@@ -184,6 +191,35 @@
     }
     function render() {
       layer.innerHTML = '';
+
+      // Invisible hit areas from the PDF's existing text layer.
+      pdfTextItems.forEach(it => {
+        const hit = document.createElement('div');
+        hit.className = 'pdf-text-hit';
+        hit.textContent = it.text;
+        Object.assign(hit.style, {
+          left: it.x + 'px', top: it.y + 'px',
+          width: Math.max(3, it.w) + 'px', height: Math.max(8, it.h) + 'px'
+        });
+        hit.title = 'এই লেখাটি সম্পাদনা করতে ট্যাপ করুন';
+        hit.addEventListener('click', e => {
+          e.stopPropagation();
+          const existing = items.find(x => x.pdfTextId === it.id);
+          if (existing) edit(existing);
+          else {
+            const replacement = {
+              page: pageNum, x: it.x, y: it.y, text: it.text,
+              originalText: it.text, originalPdfText: true,
+              pdfTextId: it.id, coverW: it.w, coverH: it.h,
+              size: Math.max(6, it.h * 0.82), ink: 100
+            };
+            items.push(replacement);
+            edit(replacement);
+          }
+        });
+        layer.appendChild(hit);
+      });
+
       items.filter(i => i.page === pageNum && !(input && i === selected)).forEach(it => {
         const d = document.createElement('div');
         d.className = 'txt'; d.textContent = it.text; styleEl(d, it); addDrag(d, it);
@@ -243,7 +279,7 @@
     function openEditor() {
       $('home-screen').style.display = 'none';
       $('editor-screen').style.display = 'flex';
-      items = []; selected = null; if (input) input.remove(); input = null; layer.innerHTML = '';
+      items = []; pdfTextItems = []; selected = null; if (input) input.remove(); input = null; layer.innerHTML = '';
     }
 
     async function renderPage() {
@@ -251,10 +287,29 @@
       status('পৃষ্ঠা তৈরি হচ্ছে...');
       const page = await pdfDoc.getPage(pageNum);
       const base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: Math.min(3, 2600 / Math.max(base.width, base.height)) });
+
+      // High-quality PDF preview:
+      // Keep the PDF as vector content for export; render a sharper canvas preview.
+      // The pixel and dimension limits help prevent mobile memory crashes.
+      const maxDimension = 4200;
+      const maxPixels = 12000000;
+      const deviceScale = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      const pixelBudgetScale = Math.sqrt(maxPixels / (base.width * base.height));
+      const renderScale = Math.max(
+        1,
+        Math.min(
+          4 * deviceScale,
+          maxDimension / Math.max(base.width, base.height),
+          pixelBudgetScale
+        )
+      );
+      const vp = page.getViewport({ scale: renderScale });
       const tmp = document.createElement('canvas');
-      tmp.width = vp.width; tmp.height = vp.height;
-      await page.render({ canvasContext: tmp.getContext('2d'), viewport: vp }).promise;
+      tmp.width = Math.ceil(vp.width);
+      tmp.height = Math.ceil(vp.height);
+      const tmpContext = tmp.getContext('2d', { alpha: false });
+      if (!tmpContext) throw new Error('PDF preview canvas তৈরি করা যায়নি।');
+      await page.render({ canvasContext: tmpContext, viewport: vp }).promise;
       if (my !== token) return;
       canvas.width = tmp.width; canvas.height = tmp.height; ctx.drawImage(tmp, 0, 0);
       setPage(base.width, base.height); fit(); render();
@@ -280,7 +335,7 @@
         } else {
           const img = new Image(), url = URL.createObjectURL(file);
           img.src = url; await img.decode();
-          openEditor(); token++; photo = img; pdfDoc = pdfBytes = null; pageNum = 1;
+          openEditor(); token++; photo = img; pdfDoc = pdfBytes = null; pdfTextItems = []; pageNum = 1;
           $('pdf-page-bar').style.display = 'none';
           canvas.width = img.naturalWidth; canvas.height = img.naturalHeight; ctx.drawImage(img, 0, 0);
           setPage(img.naturalWidth, img.naturalHeight); fit();
@@ -384,8 +439,25 @@
             draw(c, it, 0, h / 2 - it.size * 0.6, k);
             const png = await doc.embedPng(m.toDataURL('image/png'));
             const top = it.y + it.size * 0.6 - h / 2;
+            const pdfPage = doc.getPage(it.page - 1);
+
+            // Cover the original text area, then place the replacement.
+            // White cover is suitable only where the original background is white.
+            if (it.originalPdfText) {
+              const coverTop = it.y - Math.max(1, it.size * 0.12);
+              const coverHeight = Math.max(it.coverH || it.size, it.size * 1.25);
+              const coverWidth = Math.max(it.coverW || 0, c.measureText(it.text).width / k) + it.size * 0.35;
+              const p1 = vp.convertToPdfPoint(it.x - 1, coverTop + coverHeight);
+              const p2 = vp.convertToPdfPoint(it.x + coverWidth, coverTop);
+              pdfPage.drawRectangle({
+                x: Math.min(p1[0], p2[0]), y: Math.min(p1[1], p2[1]),
+                width: Math.abs(p2[0] - p1[0]), height: Math.abs(p2[1] - p1[1]),
+                color: PDFLib.rgb(1, 1, 1)
+              });
+            }
+
             const [x, y] = vp.convertToPdfPoint(it.x, top + h);
-            doc.getPage(it.page - 1).drawImage(png, { x, y, width: m.width / k, height: m.height / k, rotate: PDFLib.degrees(vp.rotation) });
+            pdfPage.drawImage(png, { x, y, width: m.width / k, height: m.height / k, rotate: PDFLib.degrees(vp.rotation) });
           }
           download(new Blob([await doc.save()], { type: 'application/pdf' }), fileName + '-edited.pdf');
         }
